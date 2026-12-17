@@ -1427,6 +1427,7 @@ class Cell:
     ) -> list[tuple[float, float]] | list[list[tuple[float, float]]]:
         """
         Return an `n` x `n` matrix of interior points of this cell.
+        For `n` = 1, the only point is the cell's nucleus.
         If the cell is planar, space the interior points on a regular
         square grid.
         List the points in standard, row-major matrix order.
@@ -1452,6 +1453,10 @@ class Cell:
             True
 
         """
+        if n == 1:
+            point = self.nucleus(plane=plane)
+            return [point] if flatten else [[point]]
+
         ul = self.ul_vertex(plane=True)
         w = self.width(plane=True)
         eps = 1e-6
