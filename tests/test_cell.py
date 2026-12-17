@@ -2056,6 +2056,13 @@ class CellEdgeCasesTestCase(unittest.TestCase):
             expected = WGS84_123.rhealpix(*cell.nw_vertex(plane=True), inverse=True)
             np.testing.assert_allclose(cell.nw_vertex(plane=False), expected)
 
+    def test_single_interior_point_is_nucleus(self):
+        cell = WGS84_003.cell(["P", 4])
+        for plane in (True, False):
+            point = cell.nucleus(plane=plane)
+            self.assertEqual(cell.interior(n=1, plane=plane), [[point]])
+            self.assertEqual(cell.interior(n=1, plane=plane, flatten=True), [point])
+
     def test_interior_matrix_and_flat_forms_agree(self):
         cell = WGS84_123.cell(["P", 3])
         for plane in (True, False):
