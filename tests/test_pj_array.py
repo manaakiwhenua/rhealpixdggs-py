@@ -571,6 +571,20 @@ class RhealpixArrayTestCase(unittest.TestCase):
             out = f(float(lam[0]), float(phi[0]), radians=radians)
             self.assertIsInstance(out[0], np.float64)
 
+    def test_rhealpix_preserves_distance_from_poles(self):
+        # Down to about a centimetre from each pole on WGS84.
+        offsets = np.array([1e-3, 1e-5, 1e-6, 1e-7])
+        lat = np.concatenate((90 - offsets, -90 + offsets))
+        lon = np.full_like(lat, 30.0)
+        for e in (0.0, WGS84_E):
+            project = pjr.rhealpix(a=6378137.0, e=e)
+            x, y = project(lon, lat)
+            _, back = project(x, y, inverse=True)
+            assert_allclose(back, lat, rtol=0, atol=1e-12)
+            for phi in lat:
+                _, returned = project(*project(30.0, float(phi)), inverse=True)
+                self.assertAlmostEqual(returned, phi, delta=1e-12)
+
     def test_rhealpix_round_trips(self):
         lam, phi = LONLAT_INTERIOR
         off_pole = np.abs(phi) < pi / 2
