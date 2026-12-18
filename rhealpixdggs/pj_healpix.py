@@ -32,6 +32,11 @@ from rhealpixdggs.utils import (
 
 _PHI0 = arcsin(2.0 / 3)
 _IMAGE_EPS = 1e-10
+# Below this cap scale (about 520 m from a pole on Earth), 1 - |sin(phi)|
+# is less than 4e-9. Use half-colatitudes there to avoid cancellation, but
+# preserve the established rounding at cell boundaries elsewhere.
+_POLAR_SCALE = 1e-4
+_POLAR_DISTANCE = 2 * arcsin(_POLAR_SCALE / sqrt(6))
 
 
 def _as_float_arrays(u: object, v: object) -> tuple[FloatArray, FloatArray]:
@@ -90,7 +95,11 @@ def healpix_sphere(lam: float, phi: float) -> tuple[float, float]:
         y = 3 * pi / 8 * sin(phi)
     # Polar region.
     else:
-        sigma = sqrt(3 * (1 - abs(sin(phi))))
+        distance = pi / 2 - abs(phi)
+        if distance < _POLAR_DISTANCE:
+            sigma = sqrt(6) * sin(distance / 2)
+        else:
+            sigma = sqrt(3 * (1 - abs(sin(phi))))
         # Rounding error just past -pi or pi: stay in the outermost cap.
         cap_number = min(max(floor(2 * lam / pi + 2), 0), 3)
         lamc = -3 * pi / 4 + (pi / 2) * cap_number
@@ -113,7 +122,10 @@ def _healpix_sphere_array(
     x[equatorial] = lam[equatorial]
     y[equatorial] = 3 * pi / 8 * s[equatorial]
     polar = ~equatorial
+    distance = pi / 2 - np.abs(phi[polar])
+    near = distance < _POLAR_DISTANCE
     sigma = np.sqrt(3 * (1 - np.abs(s[polar])))
+    sigma[near] = np.sqrt(6) * np.sin(distance[near] / 2)
     lamc = -3 * pi / 4 + (pi / 2) * _cap_number(lam[polar])
     x[polar] = lamc + (lam[polar] - lamc) * sigma
     y[polar] = np.sign(phi[polar]) * pi / 4 * (2 - sigma)
@@ -153,7 +165,10 @@ def healpix_sphere_inverse(x: float, y: float) -> tuple[float, float]:
         xc = -3 * pi / 4 + (pi / 2) * cap_number
         tau = 2 - 4 * abs(y) / pi
         lam = xc + (x - xc) / tau
-        phi = sign(y) * arcsin(1 - tau**2 / 3)
+        if tau < _POLAR_SCALE:
+            phi = sign(y) * (pi / 2 - 2 * arcsin(tau / sqrt(6)))
+        else:
+            phi = sign(y) * arcsin(1 - tau**2 / 3)
         # Handle rounding errors in longitude.
         if lam < -pi:
             lam = -pi
@@ -188,7 +203,10 @@ def _healpix_sphere_inverse_array(
     xc = -3 * pi / 4 + (pi / 2) * _cap_number(x[polar])
     tau = 2 - 4 * abs_y[polar] / pi
     lam[polar] = np.clip(xc + (x[polar] - xc) / tau, -pi, pi)
-    phi[polar] = np.sign(y[polar]) * np.arcsin(1 - np.float_power(tau, 2) / 3)
+    near = tau < _POLAR_SCALE
+    latitude = np.arcsin(1 - np.float_power(tau, 2) / 3)
+    latitude[near] = pi / 2 - 2 * np.arcsin(tau[near] / np.sqrt(6))
+    phi[polar] = np.sign(y[polar]) * latitude
     lam[pole] = -pi
     phi[pole] = np.sign(y[pole]) * pi / 2
     return lam, phi
