@@ -1432,8 +1432,9 @@ class Cell:
         List the points in standard, row-major matrix order.
         If the cell is ellipsoidal, project the matrix of points to the
         ellipsoid (longitude-latitude points).
-        If `flatten` = True, then flatten the matrix into a one dimensional
-        array of pairs.
+        If `flatten` = True, return a list of pairs in column-major order:
+        all rows of the first column, then all rows of the second, and so on.
+        This ordering applies to planar and ellipsoidal coordinates.
 
         EXAMPLES::
 
