@@ -1279,11 +1279,10 @@ class Cell:
         parallels sharing the same `n - 2` interior longitudes. Only the four
         corners and the interior points of the west and north edges are
         projected (`2*n` calls instead of `4*n - 4`); the east and south
-        edges reuse those values. Every coordinate returned is one the
-        projection computed, and adjacent quad cells get bit-identical
-        shared points, except that an edge on the antimeridian is +180 in
-        the western cell's ring and -180 in the eastern's (see
-        ``boundary()``).
+        edges reuse those values. Shared points on adjacent quad cells can
+        differ by floating-point rounding; do not rely on exact equality.
+        At the antimeridian, the western cell's ring uses +180 and the
+        eastern cell's ring uses -180 for the same edge.
 
         For quad and cap cells with `n` = 2 and `interior` = False the result
         is ``vertices(plane=False)``. Cap cells with `n` > 2 take the general
