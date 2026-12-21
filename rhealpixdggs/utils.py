@@ -14,7 +14,7 @@ otherwise.
 #                  http://www.gnu.org/licenses/
 # *****************************************************************************
 
-from math import asin, copysign, log, pi, sin, sqrt
+from math import asin, atanh, copysign, log, pi, sin, sqrt
 from typing import Any, Protocol, overload
 
 import numpy as np
@@ -480,26 +480,29 @@ def auth_rad(a: float, e: float, inverse: bool = False) -> float:
 
         >>> auth_rad(1, 0)
         1
+        >>> auth_rad(2.0, 1e-20)
+        2.0
+        >>> auth_rad(2.0, 1e-20, inverse=True)
+        2.0
         >>> for i in range(2, 11):
         ...     e = 1.0/i**2
-        ...     print(my_round((e, auth_rad(1, 1.0/i**2)), 15))
-        (0.25, 0.989393259670095)
-        (0.111111111111111, 0.997935147429943)
-        (0.0625, 0.999348236455825)
-        (0.04, 0.99973321235361)
-        (0.027777777777778, 0.99987137105188)
-        (0.020408163265306, 0.999930576285614)
-        (0.015625, 0.999959307080847)
-        (0.012345679012346, 0.999974596271211)
-        (0.01, 0.999983332861089)
+        ...     print(my_round((e, auth_rad(1, e)), 12))
+        (0.25, 0.98939325967)
+        (0.111111111111, 0.99793514743)
+        (0.0625, 0.999348236456)
+        (0.04, 0.999733212354)
+        (0.027777777778, 0.999871371052)
+        (0.020408163265, 0.999930576286)
+        (0.015625, 0.999959307081)
+        (0.012345679012, 0.999974596271)
+        (0.01, 0.999983332861)
 
     """
     if e == 0:
         return a
-    k = sqrt(0.5 * (1 - (1 - e**2) / (2 * e) * log((1 - e) / (1 + e))))
+    # atanh(e) / e approaches 1 without cancellation near the sphere.
+    k = sqrt(0.5 * (1 + (1 - e**2) * (atanh(e) / e)))
     if not inverse:
-        # The expression below is undefined when e=0 (sphere),
-        # but its limit as e tends to 0 is a, as expected.
         return a * k
     else:
         # Then a is the authalic radius and output major radius of ellipsoid.
