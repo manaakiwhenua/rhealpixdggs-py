@@ -551,6 +551,9 @@ class Cell:
             13343406
             >>> print(round(c.perimeter(plane=False)))
             12216320
+            >>> [round(WGS84_003.cell(('N', i)).perimeter(plane=False))
+            ...  for i in (1, 3, 5, 7)]
+            [13038165, 13038165, 13038165, 13038165]
 
         """
         if plane:
@@ -560,11 +563,16 @@ class Cell:
         E = self.ellipsoid
         geod = _geod(E.a, E.f)
         kinds = self._planar_edge_types()
-        corners = self.vertices(plane=False)
+        # Keep projected endpoints in planar edge order; vertices(plane=False)
+        # rotates them for some polar cells.
+        count = n + 1 if "projectedLine" in kinds else 2
+        lon, lat, _ = self._boundary_samples(count)
+        lon, lat = lon.reshape(4, count), lat.reshape(4, count)
         to_radians = 1.0 if E.radians else np.pi / 180
         lengths = []
         for k, kind in enumerate(kinds):
-            (lon0, lat0), (lon1, lat1) = corners[k], corners[(k + 1) % 4]
+            lon0, lon1 = lon[k, 0], lon[k, -1]
+            lat0, lat1 = lat[k, 0], lat[k, -1]
             if kind == "smallCircle":
                 phi = lat0 * to_radians
                 turn = abs(remainder((lon1 - lon0) * to_radians, tau))
@@ -574,8 +582,7 @@ class Cell:
                 lengths.append(geod.inv(lon0, lat0, lon1, lat1, radians=E.radians)[2])
         if "projectedLine" in kinds:
             rows = [k for k, kind in enumerate(kinds) if kind == "projectedLine"]
-            lon, lat, _ = self._boundary_samples(n + 1)
-            lon, lat = lon.reshape(4, n + 1)[rows], lat.reshape(4, n + 1)[rows]
+            lon, lat = lon[rows], lat[rows]
 
             def chain(step: int) -> float:
                 u, v = lon[:, ::step], lat[:, ::step]
