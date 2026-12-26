@@ -769,6 +769,23 @@ class SCENZGridRHEALPixDGGSTestCase(unittest.TestCase):
         self.assertTrue(np.isnan(c[1]).all())
         self.assertFalse(np.isnan(c[[0, 2]]).any())
 
+    def test_skew_quad_centroids_across_antimeridian(self):
+        # The OGC grid rotates WGS84_003 by 50 degrees. This moves some
+        # skew quads across the antimeridian but must rotate their
+        # centroids by exactly the same amount (issue #218).
+        suids = [(N, 3, 3), (N, 3, 5, 1), (S, 3, 4, 7), (N, 3, 5, 6)]
+        expected = np.array([WGS84_003.cell(s).centroid(plane=False) for s in suids])
+        expected[:, 0] = (expected[:, 0] + 50 + 180) % 360 - 180
+        for grid in (WGS84_003_OGC, WGS84_003_OGC_RADIANS):
+            cells = [grid.cell(s) for s in suids]
+            want = np.radians(expected) if grid.ellipsoid.radians else expected
+            with self.subTest(radians=grid.ellipsoid.radians, batch=False):
+                got = [c.centroid(plane=False) for c in cells]
+                np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
+            with self.subTest(radians=grid.ellipsoid.radians, batch=True):
+                got = grid.centroids([str(c) for c in cells])
+                np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
+
     def test_cells_from_points_matches_cell_from_point(self):
         # cells_from_points makes cell_from_point's decisions for every
         # point at once: index strings must agree exactly, including at

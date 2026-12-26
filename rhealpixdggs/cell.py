@@ -54,6 +54,17 @@ def _gauss_legendre_unit(n: int) -> tuple[np.ndarray, np.ndarray]:
     return (nodes + 1) / 2, weights / 2
 
 
+def _unwrap_skew_longitudes(lons: FloatArray, radians: bool) -> FloatArray:
+    """Keep each skew quad's quadrature samples on one side of the longitude cut."""
+    # A skew quad lies in one polar triangle, so a span greater than
+    # half a turn can only mean the samples straddle the antimeridian.
+    turn = tau if radians else 360.0
+    crosses = np.ptp(lons, axis=-1, keepdims=True) > turn / 2
+    if not crosses.any():
+        return lons
+    return np.where(crosses & (lons < 0), lons + turn, lons)
+
+
 @cache
 def _geod(a: float, f: float) -> pyproj.Geod:
     """
@@ -1722,7 +1733,9 @@ class Cell:
         if shape == "dart":
             # A dart is symmetric about its nucleus meridian.
             return float(nucleus[0]), phi_bar
-        return fsum(weights * lons), phi_bar
+        radians = self.rdggs.ellipsoid.radians
+        lons = _unwrap_skew_longitudes(lons, radians)
+        return wrap_longitude(fsum(weights * lons), radians), phi_bar
 
     def _centroid_quadrature(
         self, x1: float, x2: float, y1: float, y2: float

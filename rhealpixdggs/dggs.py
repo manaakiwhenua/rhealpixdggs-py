@@ -95,6 +95,7 @@ from rhealpixdggs.cell import (
     Cell,
     _gauss_legendre_unit,
     _geod,
+    _unwrap_skew_longitudes,
 )
 from rhealpixdggs.ellipsoids import (
     UNIT_SPHERE,
@@ -3561,7 +3562,11 @@ class RHEALPixDGGS:
                     lons, lats = lons.reshape(xs.shape), lats.reshape(xs.shape)
                     out_lat[rows] = np.sum(weights_u * lats, axis=1)
                     if kind == "skew":
-                        out_lon[rows] = np.sum(weights_u * lons, axis=1)
+                        radians = self.ellipsoid.radians
+                        lons = _unwrap_skew_longitudes(lons, radians)
+                        out_lon[rows] = _wrap_longitude_array(
+                            np.sum(weights_u * lons, axis=1), radians
+                        )
         result[:, 0] = out_lon
         result[:, 1] = out_lat
         return result
