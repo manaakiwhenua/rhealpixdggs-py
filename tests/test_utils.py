@@ -356,31 +356,29 @@ class UtilsTestCase(unittest.TestCase):
             previous = beta
 
     def test_auth_lat_large_flattening_inverse_round_trip(self):
-        # The inverse always uses the power series in the third flattening
-        # n, truncated at n^6, whatever the flattening -- so for a large
-        # flattening the round trip is only approximate: for e = 0.8,
-        # n = 0.25 and the truncation error is of order n^7 ~ 6e-5. Assert
-        # the round trip lands within 1e-3 radians (~0.06 degrees), which
-        # the observed worst case (~5e-4 rad) clears with headroom to spare
-        # while still catching any gross regression in either direction of
-        # the conversion.
-        e = 0.8
-        for deg in range(-89, 90, 7):
-            phi = deg * pi / 180
-            round_trip = ut.auth_lat(
-                ut.auth_lat(phi, e, radians=True), e, radians=True, inverse=True
-            )
-            self.assertAlmostEqual(round_trip, phi, delta=1e-3)
-        # For a flattening just above the direct-formula threshold
-        # (f ~ 1/149, n ~ 1/298), the same n^7 truncation bound puts the
-        # round trip within double-precision noise.
-        e = 0.1155
-        for deg in range(-89, 90, 7):
-            phi = deg * pi / 180
-            round_trip = ut.auth_lat(
-                ut.auth_lat(phi, e, radians=True), e, radians=True, inverse=True
-            )
-            self.assertAlmostEqual(round_trip, phi, places=12)
+        # Exercise both sides of the equator and the direct formula just
+        # above the threshold, as well as the flattenings in issue #224.
+        for f in (1 / 149, 0.01, 0.1, 0.3, 0.5):
+            e = sqrt(f * (2 - f))
+            degrees = np.arange(-89.0, 90.0)
+            for radians in (True, False):
+                phis = np.deg2rad(degrees) if radians else degrees
+                tol = 1e-12 if radians else 1e-10
+                for phi in phis:
+                    beta = ut.auth_lat(float(phi), e, radians=radians)
+                    got = ut.auth_lat(beta, e, inverse=True, radians=radians)
+                    self.assertAlmostEqual(got, phi, delta=tol)
+                betas = ut._auth_lat_array(phis, e, radians=radians)
+                result = ut._auth_lat_array(betas, e, inverse=True, radians=radians)
+                np.testing.assert_allclose(result, phis, atol=tol, rtol=0)
+
+    def test_inverse_auth_lat_large_flattening_endpoints(self):
+        betas = np.array([-90.0, 0.0, 90.0, np.nan])
+        for beta in betas[:-1]:
+            self.assertEqual(ut.auth_lat(float(beta), 0.8, inverse=True), beta)
+        np.testing.assert_array_equal(
+            ut._auth_lat_array(betas, 0.8, inverse=True), betas
+        )
 
     def test_auth_lat_coefficient_refactor_is_bit_identical(self):
         # The series coefficients come from _auth_lat_coefficients (issue
@@ -390,7 +388,7 @@ class UtilsTestCase(unittest.TestCase):
         phis = [-pi / 2 + k * pi / 4000 for k in range(4001)]
         for e in (WGS84_E, 1e-3, 0.02, 0.1155, 0.8):
             for inverse in (False, True):
-                if not inverse and 1 - sqrt(1 - e**2) > 1 / 150:
+                if 1 - sqrt(1 - e**2) > 1 / 150:
                     continue  # the direct formula, not the series
                 for phi in phis:
                     self.assertEqual(

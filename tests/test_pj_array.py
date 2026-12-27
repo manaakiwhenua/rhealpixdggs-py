@@ -322,19 +322,16 @@ class HealpixArrayTestCase(unittest.TestCase):
         lam2, phi2 = pjh._healpix_sphere_inverse_array(x, y)
         assert_allclose(lam2[off_pole], lam[off_pole], rtol=0, atol=1e-12)
         assert_allclose(phi2, phi, rtol=0, atol=1e-12)
-        # The inverse authalic series is truncated at n^6, so the round trip
-        # is exact to rounding only for small flattenings (the e = 0.8 bound
-        # is the one tests/test_utils.py uses).
         # Approaching a pole the polar branch's arcsin(1 - tau^2/3) grows
         # ill-conditioned: the ellipsoidal round trip is ~1e-12 off at 1e-4
         # rad from the pole and ~1e-8 off at the pole itself.
         near = np.abs(np.abs(phi) - pi / 2) < 1e-3
-        for e, atol in ((WGS84_E, 1e-12), (0.1155, 1e-12), (0.8, 1e-3)):
+        for e in (WGS84_E, 0.1155, 0.8):
             x, y = pjh._healpix_ellipsoid_array(lam, phi, e=e)
             lam2, phi2 = pjh._healpix_ellipsoid_inverse_array(x, y, e=e)
             assert_allclose(lam2[off_pole], lam[off_pole], rtol=0, atol=1e-12)
-            assert_allclose(phi2[~near], phi[~near], rtol=0, atol=atol)
-            assert_allclose(phi2[near], phi[near], rtol=0, atol=max(atol, 1e-6))
+            assert_allclose(phi2[~near], phi[~near], rtol=0, atol=1e-12)
+            assert_allclose(phi2[near], phi[near], rtol=0, atol=1e-6)
 
     def test_healpix_array_matches_proj_c_reference(self):
         # PROJ's C HEALPix on the unit sphere, and on the authalic sphere for
@@ -581,12 +578,12 @@ class RhealpixArrayTestCase(unittest.TestCase):
             lam2, phi2 = pjr._rhealpix_sphere_inverse_array(x, y, **kw)
             assert_allclose(lam2[off_pole], lam[off_pole], rtol=0, atol=1e-12)
             assert_allclose(phi2, phi, rtol=0, atol=1e-12)
-            for e, atol in ((WGS84_E, 1e-12), (0.8, 1e-3)):
+            for e in (WGS84_E, 0.8):
                 x, y = pjr._rhealpix_ellipsoid_array(lam, phi, e=e, **kw)
                 lam2, phi2 = pjr._rhealpix_ellipsoid_inverse_array(x, y, e=e, **kw)
                 assert_allclose(lam2[off_pole], lam[off_pole], rtol=0, atol=1e-12)
-                assert_allclose(phi2[~near], phi[~near], rtol=0, atol=atol)
-                assert_allclose(phi2[near], phi[near], rtol=0, atol=max(atol, 1e-6))
+                assert_allclose(phi2[~near], phi[~near], rtol=0, atol=1e-12)
+                assert_allclose(phi2[near], phi[near], rtol=0, atol=1e-6)
 
     def test_rhealpix_array_matches_proj_c_reference(self):
         lon, lat = LONLAT_SMALL[0] * 180 / pi, LONLAT_SMALL[1] * 180 / pi
