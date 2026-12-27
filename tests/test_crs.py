@@ -20,7 +20,7 @@ from rhealpixdggs.dggs import (
     WGS84_003_RADIANS,
     RHEALPixDGGS,
 )
-from rhealpixdggs.ellipsoids import Ellipsoid
+from rhealpixdggs.ellipsoids import WGS84_F, Ellipsoid
 
 GRIDS = {
     "ogc": WGS84_003_OGC,
@@ -37,6 +37,69 @@ GRIDS = {
 
 
 class CRSTestCase(unittest.TestCase):
+    def test_grid_from_definition(self):
+        custom = RHEALPixDGGS(
+            ellipsoid=Ellipsoid(R=6371000, lon_0=radians(-30), radians=True),
+            N_side=4,
+            north_square=2,
+            south_square=3,
+            uri="https://example.org/grid",
+        )
+        for name, grid in {**GRIDS, "custom": custom}.items():
+            definition = grid.to_dggrs_definition()
+            for document in (definition, json.dumps(definition)):
+                with self.subTest(grid=name, serialized=isinstance(document, str)):
+                    restored = RHEALPixDGGS.from_dggrs_definition(
+                        document, radians=grid.ellipsoid.radians
+                    )
+                    self.assertEqual(restored, grid)
+                    self.assertEqual(restored.uri, grid.uri)
+                    self.assertEqual(restored.sub_zone_order, grid.sub_zone_order)
+
+    def test_near_wgs84_definition_preserves_sub_zone_order(self):
+        for ellipsoid in (
+            Ellipsoid(f=WGS84_F * (1 + 1e-10), lon_0=50),
+            Ellipsoid(a=6378137.001, lon_0=50),
+        ):
+            with self.subTest(ellipsoid=ellipsoid):
+                grid = RHEALPixDGGS(ellipsoid=ellipsoid)
+                doc = grid.to_dggrs_definition()
+                restored = RHEALPixDGGS.from_dggrs_definition(doc)
+                self.assertEqual(restored.sub_zone_order, grid.sub_zone_order)
+                self.assertEqual(restored.uri, grid.uri)
+                self.assertEqual(restored, grid)
+
+    def test_conflicting_sub_zone_order(self):
+        doc = WGS84_003_OGC.to_dggrs_definition()
+        doc["subZoneOrder"]["type"] = "mortonCurve"
+        with self.assertRaisesRegex(ValueError, "subZoneOrder"):
+            RHEALPixDGGS.from_dggrs_definition(doc)
+
+    def test_invalid_grid_definition(self):
+        for key, value in [
+            ("refinementRatio", 1),
+            ("refinementRatio", 8),
+            ("projString", None),
+            ("projString", "+proj=healpix +ellps=WGS84"),
+            ("projString", "+proj=rhealpix +R=1 +lon_0=nan"),
+            ("projString", "+proj=rhealpix +R=-1"),
+            ("projString", "+proj=rhealpix +R=1 +north_square=4"),
+            ("projString", "+proj=rhealpix +R=1 +R=2"),
+            ("projString", "+proj=rhealpix +a=1 +rf=0"),
+        ]:
+            with self.subTest(key=key, value=value):
+                doc = WGS84_003.to_dggrs_definition()
+                doc["dggh"]["definition"][key] = value
+                with self.assertRaises(ValueError):
+                    RHEALPixDGGS.from_dggrs_definition(doc)
+
+        doc = WGS84_002.to_dggrs_definition()
+        doc["uri"] = WGS84_003_OGC.uri
+        with self.assertRaisesRegex(ValueError, "registered DGGRS"):
+            RHEALPixDGGS.from_dggrs_definition(doc)
+        with self.assertRaises(ValueError):
+            RHEALPixDGGS.from_dggrs_definition("{}")
+
     def test_proj_applies_the_definition(self):
         # The package's plane is the CRS: PROJ's rhealpix, given the
         # published definition, lands within micrometres of the package's

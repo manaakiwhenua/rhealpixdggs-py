@@ -54,10 +54,11 @@ middle of an equatorial face, which :doc:`dggs` explains ::
 #  Distributed under the terms of the GNU Lesser General Public License (LGPL)
 #                  http: //www.gnu.org/licenses/
 # *****************************************************************************
+import json
 import operator
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import pairwise, product
-from math import asin, copysign, degrees, floor, fsum, isclose, pi
+from math import asin, copysign, degrees, floor, fsum, isclose, isfinite, isqrt, pi
 from random import Random
 from typing import Any, Literal, NamedTuple, cast, get_args, overload
 from warnings import warn
@@ -100,6 +101,7 @@ from rhealpixdggs.ellipsoids import (
     UNIT_SPHERE,
     UNIT_SPHERE_RADIANS,
     WGS84_A,
+    WGS84_B,
     WGS84_ELLIPSOID,
     WGS84_ELLIPSOID_RADIANS,
     WGS84_F,
@@ -508,7 +510,7 @@ class RHEALPixDGGS:
         """
         if self._crs is None:
             E = self.ellipsoid
-            if not E.sphere and isclose(E.a, WGS84_A) and isclose(E.f, WGS84_F):
+            if not E.sphere and E.a == WGS84_A and E.b == WGS84_B:
                 base = CRS("EPSG:4326")
             else:
                 if E.sphere:
@@ -639,7 +641,7 @@ class RHEALPixDGGS:
         if E.sphere:
             ellipsoid = f"+R={float(E.R)!r}"
             ellipsoid_name = f"a sphere of radius {float(E.R)!r} m"
-        elif isclose(E.a, WGS84_A) and isclose(E.f, WGS84_F):
+        elif E.a == WGS84_A and E.b == WGS84_B:
             ellipsoid = "+ellps=WGS84"
             ellipsoid_name = "the WGS84 ellipsoid"
         else:
@@ -743,6 +745,89 @@ class RHEALPixDGGS:
             "type": self.sub_zone_order,
         }
         return definition
+
+    @classmethod
+    def from_dggrs_definition(
+        cls,
+        document: dict[str, Any] | str,
+        radians: bool = False,
+        max_areal_resolution: float = 1,
+    ) -> "RHEALPixDGGS":
+        """
+        Build a grid from the dict or JSON text produced by
+        ``to_dggrs_definition``. The refinement ratio gives ``N_side`` and
+        the PROJ string gives the ellipsoid, meridian and polar squares.
+        As with ``from_uri``, the angular unit and area limit are local
+        choices, not part of the definition. Raise ValueError if the
+        declared sub-zone order disagrees with the grid. No URI is fetched.
+
+        EXAMPLES::
+
+            >>> d = WGS84_003_OGC.to_dggrs_definition()
+            >>> RHEALPixDGGS.from_dggrs_definition(d) == WGS84_003_OGC
+            True
+
+        """
+        data = json.loads(document) if isinstance(document, str) else document
+        try:
+            definition = data["dggh"]["definition"]
+            ratio = definition["refinementRatio"]
+            proj = definition["projString"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(
+                "Expected a DGGRS definition with refinementRatio and projString"
+            ) from exc
+        if not isinstance(ratio, int) or ratio < 4 or isqrt(ratio) ** 2 != ratio:
+            raise ValueError("refinementRatio must be the square of an integer >= 2")
+        if not isinstance(proj, str) or not proj.strip():
+            raise ValueError("Expected an rHEALPix projString")
+        params: dict[str, str] = {}
+        for token in proj.split():
+            key, _, value = token.partition("=")
+            if not key.startswith("+") or not value or key in params:
+                raise ValueError(f"Invalid or repeated PROJ parameter: {token}")
+            params[key] = value
+        if params.pop("+proj", None) != "rhealpix":
+            raise ValueError("Expected +proj=rhealpix")
+        north = int(params.pop("+north_square", "0"))
+        south = int(params.pop("+south_square", "0"))
+        if north not in range(4) or south not in range(4):
+            raise ValueError("Polar square positions must be between 0 and 3")
+        lon = float(params.pop("+lon_0", "0"))
+        if not isfinite(lon):
+            raise ValueError("Expected a finite central meridian")
+        if radians:
+            lon = float(np.deg2rad(lon))
+        if params == {"+ellps": "WGS84"}:
+            ellipsoid = Ellipsoid(lon_0=lon, radians=radians)
+        elif params.keys() == {"+R"}:
+            radius = float(params["+R"])
+            if not isfinite(radius) or radius <= 0:
+                raise ValueError("Expected a positive sphere radius")
+            ellipsoid = Ellipsoid(R=radius, lon_0=lon, radians=radians)
+        elif params.keys() == {"+a", "+rf"}:
+            a, rf = float(params["+a"]), float(params["+rf"])
+            if not (isfinite(a) and a > 0 and isfinite(rf) and rf > 1):
+                raise ValueError("Invalid semimajor axis or inverse flattening")
+            ellipsoid = Ellipsoid(a=a, f=1 / rf, lon_0=lon, radians=radians)
+        else:
+            raise ValueError("Unsupported rHEALPix PROJ parameters")
+        uri = data.get("uri")
+        if uri is not None and not isinstance(uri, str):
+            raise ValueError("Expected a DGGRS URI string")
+        grid = cls(
+            ellipsoid,
+            N_side=isqrt(ratio),
+            north_square=north,
+            south_square=south,
+            max_areal_resolution=max_areal_resolution,
+            uri=uri,
+        )
+        if "subZoneOrder" in data:
+            order = data["subZoneOrder"]
+            if not isinstance(order, dict) or order.get("type") != grid.sub_zone_order:
+                raise ValueError("subZoneOrder does not match the grid")
+        return grid
 
     @classmethod
     def from_uri(
