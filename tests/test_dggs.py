@@ -178,6 +178,23 @@ class SCENZGridRHEALPixDGGSTestCase(unittest.TestCase):
         self.assertEqual(count, correct_count)
         self.assertEqual(old_index, end_index)
 
+    def test_point_near_southern_edge_of_north_face(self):
+        # The row fraction at this point rounds to slightly more than one.
+        radius = 445.9418068607466
+        grid = RHEALPixDGGS(
+            ellipsoid=Ellipsoid(R=radius),
+            N_side=2,
+            max_areal_resolution=radius**2 * 1e-5,
+        )
+        x, y = -1400.9675043622797, 350.24187609057003
+        for resolution in (1, 3, 5):
+            expected = "N" + "2" * resolution
+            with self.subTest(resolution=resolution, method="scalar"):
+                self.assertEqual(str(grid.cell_from_point(resolution, (x, y))), expected)
+            with self.subTest(resolution=resolution, method="vector"):
+                cells = grid.cells_from_points(array([x]), array([y]), resolution)
+                self.assertEqual(cells.tolist(), [expected])
+
     def test_cell_from_point(self):
         # The nucleus of a cell should yield the cell.
         for plane in [True, False]:
