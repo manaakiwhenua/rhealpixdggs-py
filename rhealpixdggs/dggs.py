@@ -1333,23 +1333,14 @@ class RHEALPixDGGS:
         w = self.cell_width(0)
         dx = abs(x - self.ul_vertex[s0][0]) / w
         dy = abs(y - self.ul_vertex[s0][1]) / w
-        if dx == 1:
-            # This case is analytically impossible
-            # but, i guess, numerically possible because of rounding errors.
-            # Border case. Take a smidgen off dx.
-            dx -= 0.5 * self.cell_width(self.max_resolution) / w
-        if dy == 1:
-            # Border case. Take a smidgen off dy.
-            dy -= 0.5 * self.cell_width(self.max_resolution) / w
-
+        # Rounding at a face edge can put a fraction at or just above 1.
+        # Clamp the index before converting it to exactly resolution digits.
         N = self.N_side
-        # Compute the base N expansions of dx and dy and truncate them
-        # at index resolution to get the row and column SUIDs of
-        # the resolution resolution cell c containing (x,y).
-        suid_row = np.base_repr(int(float(str(dy * N**resolution))), N)
-        suid_col = np.base_repr(int(float(str(dx * N**resolution))), N)
-        # Using int(float(str(.))) instead of the straightforward int(.),
-        # because the latter gave me rounding errors.
+        side = N**resolution
+        row_index = min(int(float(str(dy * side))), side - 1)
+        col_index = min(int(float(str(dx * side))), side - 1)
+        suid_row = np.base_repr(row_index, N)
+        suid_col = np.base_repr(col_index, N)
         # Prefix with the appropriate amount of zeros.
         suid_row = "0" * (resolution - len(suid_row)) + suid_row
         suid_col = "0" * (resolution - len(suid_col)) + suid_col
@@ -1441,23 +1432,17 @@ class RHEALPixDGGS:
             face[test] = code
         valid = face >= 0
         digits = np.zeros((count, max(resolution, 1)), dtype=np.int64)
-        # Offsets from the base cell's corner as fractions of its width,
-        # nudged off exactly 1, then truncated to base-N digits; a fraction
-        # that rounds up to N**resolution keeps only its leading digits, as
-        # the string slicing in cell_from_point does.
+        # Clamp to the last row or column of the selected face, as in
+        # cell_from_point, before extracting the base-N digits.
         if valid.any() and resolution > 0:
             N = self.N_side
             w = self.cell_width(0)
             corners = np.array([self.ul_vertex[letter] for letter in CELLS0])
             dx = np.abs(x[valid] - corners[face[valid], 0]) / w
             dy = np.abs(y[valid] - corners[face[valid], 1]) / w
-            smidgen = 0.5 * self.cell_width(self.max_resolution) / w
-            dx = np.where(dx == 1, dx - smidgen, dx)
-            dy = np.where(dy == 1, dy - smidgen, dy)
-            col_index = (dx * N**resolution).astype(np.int64)
-            row_index = (dy * N**resolution).astype(np.int64)
-            col_index = np.where(col_index >= N**resolution, col_index // N, col_index)
-            row_index = np.where(row_index >= N**resolution, row_index // N, row_index)
+            side = N**resolution
+            col_index = np.minimum((dx * side).astype(np.int64), side - 1)
+            row_index = np.minimum((dy * side).astype(np.int64), side - 1)
             powers = N ** np.arange(resolution - 1, -1, -1)
             col = (col_index[:, None] // powers) % N
             row = (row_index[:, None] // powers) % N
