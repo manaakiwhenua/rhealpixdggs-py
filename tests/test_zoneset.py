@@ -33,6 +33,79 @@ def planar_geometry(zones):
     return shapely.union_all(boxes) if boxes else shapely.Polygon()
 
 
+class ZoneSetPerimeterTestCase(unittest.TestCase):
+    def test_empty_and_full_grid(self):
+        for rdggs in (WGS84_003, WGS84_122):
+            for indices in ([], CELLS0):
+                zones = ZoneSet(rdggs, indices)
+                self.assertEqual(zones.perimeter(), 0)
+                self.assertEqual(zones.perimeter(plane=False), 0)
+
+    def test_partly_shared_edge(self):
+        # P53 covers the middle third of P4's right edge. P40 is inside P4.
+        zones = ZoneSet(WGS84_003, ["P4", "P40", "P53"])
+        expected = 4 * cell("P4").width() + 2 * cell("P53").width()
+        self.assertAlmostEqual(zones.perimeter() / expected, 1, delta=1e-12)
+
+    def test_rotated_polar_seams(self):
+        # The polar cell's right edge meets the equatorial cell's top or bottom.
+        for rdggs, polar, quad in (
+            (WGS84_003, "N2", "P2"),
+            (WGS84_003, "S2", "P6"),
+            (WGS84_122, "N1", "Q1"),
+            (WGS84_122, "S1", "R2"),
+        ):
+            with self.subTest(polar=polar, quad=quad):
+                zones = ZoneSet(rdggs, [polar, quad])
+                width = cell(quad, rdggs).width()
+                self.assertAlmostEqual(zones.perimeter() / width, 6, delta=1e-12)
+
+    def test_cap_and_partly_covered_parallel(self):
+        # A cap's only boundary is a full parallel. P2 covers 1/12 of it.
+        e = WGS84_ELLIPSOID
+        phi = np.radians(cell("N").vertices(plane=False)[0][1])
+        radius = e.a * np.cos(phi) / np.sqrt(1 - e.e**2 * np.sin(phi) ** 2)
+        circle = 2 * np.pi * radius
+        cap = ZoneSet(WGS84_003, ["N"])
+        self.assertAlmostEqual(cap.perimeter(plane=False) / circle, 1, delta=1e-12)
+        zones = ZoneSet(WGS84_003, ["N", "P2"])
+        expected = circle + cell("P2").perimeter(plane=False) - 2 * circle / 12
+        self.assertAlmostEqual(zones.perimeter(plane=False) / expected, 1, delta=1e-12)
+
+    def test_antimeridian(self):
+        # Moving a two-cell strip across the date line adds no boundary.
+        across = ZoneSet(WGS84_003, ["R5", "O3"])
+        strip = ZoneSet(WGS84_003, ["P4", "P5"])
+        for plane in (True, False):
+            ratio = across.perimeter(plane=plane) / strip.perimeter(plane=plane)
+            self.assertAlmostEqual(ratio, 1, delta=1e-12)
+
+    def test_hole_and_exterior(self):
+        ring = ZoneSet(WGS84_003, [f"P{i}" for i in range(9) if i != 4])
+        for plane in (True, False):
+            expected = cell("P").perimeter(plane) + cell("P4").perimeter(plane)
+            self.assertAlmostEqual(ring.perimeter(plane) / expected, 1, delta=1e-12)
+
+    def test_projected_polar_edges(self):
+        # Compare with a dense geodesic chain around the complete ring,
+        # independent of the corner at which the ring starts.
+        from rhealpixdggs.cell import _geod
+
+        e = WGS84_ELLIPSOID
+        for index in ("N0", "N1", "S5", "S8"):
+            ring = cell(index).boundary(n=2049, plane=False)
+            x, y = np.asarray([*ring, ring[0]]).T
+            expected = _geod(e.a, e.f).line_length(x, y)
+            actual = ZoneSet(WGS84_003, [index]).perimeter(plane=False)
+            self.assertAlmostEqual(actual / expected, 1, delta=1e-7)
+
+    def test_invalid_ellipsoidal_sample_count(self):
+        zones = ZoneSet(WGS84_003, ["N1"])
+        for n in (0, 3):
+            with self.assertRaises(ValueError):
+                zones.perimeter(plane=False, n=n)
+
+
 class HierarchyPredicateTestCase(unittest.TestCase):
     def test_parent_of_and_child_of(self):
         p4, p40, p400 = cell("P4"), cell("P40"), cell("P400")

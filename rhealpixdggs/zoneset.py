@@ -18,12 +18,13 @@ walk the hierarchy by ``levels`` with the ``inheritID`` flag of clause
 
 import enum
 from collections.abc import Iterable, Iterator
+from math import cos, fsum, pi, remainder, sin, sqrt, tau
 from typing import Any
 
 import shapely
 
 from rhealpixdggs import export
-from rhealpixdggs.cell import Cell, _ring_step_neighbors
+from rhealpixdggs.cell import Cell, _geod, _ring_step_neighbors
 from rhealpixdggs.dggs import RHEALPixDGGS
 
 
@@ -549,6 +550,82 @@ class ZoneSet:
     def boundary(self) -> Any:
         """The boundary of the combined geometry (Table 53's ``boundary``)."""
         return self.geometry.boundary
+
+    def _exposed_edges(self) -> Iterator[tuple[Cell, int]]:
+        """Edges with a member on only one side, numbered clockwise from the top."""
+        members = self._disjoint()
+        parents = {
+            self.rdggs.index_ancestor(index, level)
+            for index in members
+            for level in range(self.rdggs.index_resolution(index))
+        }
+        side = self.rdggs.N_side
+        # Child indices along each planar edge, in row-major numbering.
+        borders = (
+            range(side),
+            range(side - 1, side**2, side),
+            range(side**2 - side, side**2),
+            range(0, side**2, side),
+        )
+
+        def exposed(cell: Cell, edge: int) -> Iterator[tuple[Cell, int]]:
+            direction = ("up", "right", "down", "left")[edge]
+            neighbor = cell.neighbor(direction, plane=True)
+            assert neighbor is not None
+            index = str(neighbor)
+            if _covered(self.rdggs, index, members):
+                return
+            if index not in parents:
+                yield cell, edge
+                return
+            # Split only this edge. Staying on the member's face lets neighbor()
+            # handle rotations across face seams at every level.
+            for digit in borders[edge]:
+                yield from exposed(self.rdggs.cell((*cell.suid, digit)), edge)
+
+        for index in members:
+            cell = self._cell(index)
+            for edge in range(4):
+                yield from exposed(cell, edge)
+
+    def perimeter(self, plane: bool = True, n: int = 32) -> float:
+        """
+        Length of the exposed cell edges, including the boundaries of holes,
+        in the units of the ellipsoid's radius. Shared edges cancel across
+        face seams and between resolutions, even in the planar measurement.
+
+        With ``plane=False`` measure on the ellipsoid, without the cuts in
+        ``boundary`` at the antimeridian and poles. As for ``Cell.perimeter``,
+        parallel and meridian arcs are exact and other projected edges use
+        `n` and `n // 2` geodesic steps. Here `n` must be even and at least 2.
+        """
+        if plane:
+            return fsum(cell.width() for cell, _ in self._exposed_edges())
+        if n < 2 or n % 2:
+            raise ValueError("n must be even and at least 2.")
+        E = self.rdggs.ellipsoid
+        geod = _geod(E.a, E.f)
+        to_rad = 1.0 if E.radians else pi / 180
+
+        def length(cell: Cell, edge: int) -> float:
+            kind = cell._planar_edge_types()[edge]
+            # Keep the planar edge order even when the north-west vertex on
+            # the ellipsoid differs from the upper-left corner in the plane.
+            count = n + 1 if kind == "projectedLine" else 2
+            lon, lat, _ = cell._boundary_samples(count)
+            part = slice(edge * count, (edge + 1) * count)
+            x, y = lon[part], lat[part]
+            if kind == "smallCircle":
+                phi = y[0] * to_rad
+                turn = abs(remainder((x[-1] - x[0]) * to_rad, tau))
+                return E.a * cos(phi) / sqrt(1 - E.e**2 * sin(phi) ** 2) * turn
+            fine = geod.line_length(x, y, radians=E.radians)
+            if kind == "greatEllipse":
+                return fine
+            coarse = geod.line_length(x[::2], y[::2], radians=E.radians)
+            return (4 * fine - coarse) / 3
+
+        return fsum(length(cell, edge) for cell, edge in self._exposed_edges())
 
     @property
     def convex_hull(self) -> Any:
