@@ -14,11 +14,12 @@ otherwise.
 #                  http://www.gnu.org/licenses/
 # *****************************************************************************
 
-from math import asin, copysign, log, pi, sin, sqrt
+from math import asin, atanh, copysign, isnan, log, pi, sin, sqrt
 from typing import Any, Protocol, overload
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.optimize import brentq
 
 FloatArray = NDArray[np.float64]
 
@@ -328,6 +329,53 @@ def _auth_lat_coefficients(
     )
 
 
+def _inverse_auth_lat(beta: float, e: float) -> float:
+    """Invert the direct formula for a strongly flattened ellipsoid (radians).
+
+    Solve for the distance from the nearer pole. Subtracting q(phi) from
+    q(pi/2) analytically keeps the small polar cap area accurate even when
+    sin(beta) rounds to one. Here d = 1 - sin(abs(phi)).
+    """
+    if beta == 0 or abs(beta) >= pi / 2 or isnan(beta):
+        return beta
+    b2 = 1 - e**2
+    qp = 1 + b2 * atanh(e) / e
+    target = 2 * qp * sin((pi / 2 - abs(beta)) / 2) ** 2
+
+    def residual(theta: float) -> float:
+        if theta == pi / 2:
+            return qp - target
+        d = 2 * sin(theta / 2) ** 2
+        s = 1 - d
+        area = d * (1 + e**2 * s) / (b2 + e**2 * d * (1 + s))
+        area += b2 * atanh(e * d / (b2 + e**2 * d)) / e
+        return area - target
+
+    theta = brentq(residual, 0, pi / 2, xtol=1e-15)
+    return copysign(pi / 2 - theta, beta)
+
+
+def _inverse_auth_lat_array(beta: FloatArray, e: float) -> FloatArray:
+    """Solve the same monotone cap-area equation by vectorized bisection."""
+    b2 = 1 - e**2
+    qp = 1 + b2 * atanh(e) / e
+    target = 2 * qp * np.sin((pi / 2 - np.abs(beta)) / 2) ** 2
+    lo = np.zeros_like(beta)
+    hi = np.full_like(beta, pi / 2)
+    # Halve the bracket once per bit of the double-precision significand.
+    for _ in range(53):
+        theta = (lo + hi) / 2
+        d = 2 * np.sin(theta / 2) ** 2
+        s = 1 - d
+        area = d * (1 + e**2 * s) / (b2 + e**2 * d * (1 + s))
+        area += b2 * np.arctanh(e * d / (b2 + e**2 * d)) / e
+        below = area < target
+        lo = np.where(below, theta, lo)
+        hi = np.where(below, hi, theta)
+    result = np.copysign(pi / 2 - (lo + hi) / 2, beta)
+    return np.where((np.abs(beta) < pi / 2) & (beta != 0), result, beta)
+
+
 def auth_lat(
     phi: float, e: float, inverse: bool = False, radians: bool = False
 ) -> float:
@@ -357,7 +405,8 @@ def auth_lat(
     double-precission accuracy). For the inverse, again power
     series approximation is used, which is standard in
     cartography for small flattenings. The one used in this
-    case is from https://doi.org/10.48550/arXiv.2212.05818
+    case is from https://doi.org/10.48550/arXiv.2212.05818. For
+    larger flattenings the inverse solves the direct formula numerically.
     """
     if e == 0:
         return phi
@@ -414,6 +463,10 @@ def auth_lat(
         if not radians:
             phi = phi * pi / 180
 
+        if abs(f) > 1 / 150:
+            result = _inverse_auth_lat(phi, e)
+            return result if radians else result * 180 / pi
+
         c2, c4, c6, c8, c10, c12 = _auth_lat_coefficients(n, inverse=True)
         common_lat = phi + (
             c2 * sin(2 * phi)
@@ -445,7 +498,9 @@ def _auth_lat_array(
     n = (1 - sqrt(1 - e**2)) / (1 + sqrt(1 - e**2))
     if not radians:
         phi = phi * pi / 180
-    if not inverse and abs(f) > 1 / 150:
+    if inverse and abs(f) > 1 / 150:
+        result = _inverse_auth_lat_array(phi, e)
+    elif not inverse and abs(f) > 1 / 150:
         s = np.sin(phi)
         q = ((1 - e**2) * s) / (1 - np.float_power(e * s, 2)) - (1 - e**2) / (
             2.0 * e
