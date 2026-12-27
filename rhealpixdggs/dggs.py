@@ -54,10 +54,11 @@ middle of an equatorial face, which :doc:`dggs` explains ::
 #  Distributed under the terms of the GNU Lesser General Public License (LGPL)
 #                  http: //www.gnu.org/licenses/
 # *****************************************************************************
+import json
 import operator
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import pairwise, product
-from math import asin, copysign, degrees, floor, fsum, isclose, pi
+from math import asin, copysign, degrees, floor, fsum, isclose, isfinite, isqrt, pi
 from random import Random
 from typing import Any, Literal, NamedTuple, cast, get_args, overload
 from warnings import warn
@@ -743,6 +744,83 @@ class RHEALPixDGGS:
             "type": self.sub_zone_order,
         }
         return definition
+
+    @classmethod
+    def from_dggrs_definition(
+        cls,
+        document: dict[str, Any] | str,
+        radians: bool = False,
+        max_areal_resolution: float = 1,
+    ) -> "RHEALPixDGGS":
+        """
+        Build a grid from the dict or JSON text produced by
+        ``to_dggrs_definition``. The refinement ratio gives ``N_side`` and
+        the PROJ string gives the ellipsoid, meridian and polar squares.
+        As with ``from_uri``, the angular unit and area limit are local
+        choices, not part of the definition. No URI is fetched.
+
+        EXAMPLES::
+
+            >>> d = WGS84_003_OGC.to_dggrs_definition()
+            >>> RHEALPixDGGS.from_dggrs_definition(d) == WGS84_003_OGC
+            True
+
+        """
+        data = json.loads(document) if isinstance(document, str) else document
+        try:
+            definition = data["dggh"]["definition"]
+            ratio = definition["refinementRatio"]
+            proj = definition["projString"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(
+                "Expected a DGGRS definition with refinementRatio and projString"
+            ) from exc
+        if not isinstance(ratio, int) or ratio < 4 or isqrt(ratio) ** 2 != ratio:
+            raise ValueError("refinementRatio must be the square of an integer >= 2")
+        if not isinstance(proj, str) or not proj.strip():
+            raise ValueError("Expected an rHEALPix projString")
+        params: dict[str, str] = {}
+        for token in proj.split():
+            key, _, value = token.partition("=")
+            if not key.startswith("+") or not value or key in params:
+                raise ValueError(f"Invalid or repeated PROJ parameter: {token}")
+            params[key] = value
+        if params.pop("+proj", None) != "rhealpix":
+            raise ValueError("Expected +proj=rhealpix")
+        north = int(params.pop("+north_square", "0"))
+        south = int(params.pop("+south_square", "0"))
+        if north not in range(4) or south not in range(4):
+            raise ValueError("Polar square positions must be between 0 and 3")
+        lon = float(params.pop("+lon_0", "0"))
+        if not isfinite(lon):
+            raise ValueError("Expected a finite central meridian")
+        if radians:
+            lon = float(np.deg2rad(lon))
+        if params == {"+ellps": "WGS84"}:
+            ellipsoid = Ellipsoid(lon_0=lon, radians=radians)
+        elif params.keys() == {"+R"}:
+            radius = float(params["+R"])
+            if not isfinite(radius) or radius <= 0:
+                raise ValueError("Expected a positive sphere radius")
+            ellipsoid = Ellipsoid(R=radius, lon_0=lon, radians=radians)
+        elif params.keys() == {"+a", "+rf"}:
+            a, rf = float(params["+a"]), float(params["+rf"])
+            if not (isfinite(a) and a > 0 and isfinite(rf) and rf > 1):
+                raise ValueError("Invalid semimajor axis or inverse flattening")
+            ellipsoid = Ellipsoid(a=a, f=1 / rf, lon_0=lon, radians=radians)
+        else:
+            raise ValueError("Unsupported rHEALPix PROJ parameters")
+        uri = data.get("uri")
+        if uri is not None and not isinstance(uri, str):
+            raise ValueError("Expected a DGGRS URI string")
+        return cls(
+            ellipsoid,
+            N_side=isqrt(ratio),
+            north_square=north,
+            south_square=south,
+            max_areal_resolution=max_areal_resolution,
+            uri=uri,
+        )
 
     @classmethod
     def from_uri(
