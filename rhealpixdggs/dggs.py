@@ -101,6 +101,7 @@ from rhealpixdggs.ellipsoids import (
     UNIT_SPHERE,
     UNIT_SPHERE_RADIANS,
     WGS84_A,
+    WGS84_B,
     WGS84_ELLIPSOID,
     WGS84_ELLIPSOID_RADIANS,
     WGS84_F,
@@ -509,7 +510,7 @@ class RHEALPixDGGS:
         """
         if self._crs is None:
             E = self.ellipsoid
-            if not E.sphere and isclose(E.a, WGS84_A) and isclose(E.f, WGS84_F):
+            if not E.sphere and E.a == WGS84_A and E.b == WGS84_B:
                 base = CRS("EPSG:4326")
             else:
                 if E.sphere:
@@ -640,7 +641,7 @@ class RHEALPixDGGS:
         if E.sphere:
             ellipsoid = f"+R={float(E.R)!r}"
             ellipsoid_name = f"a sphere of radius {float(E.R)!r} m"
-        elif isclose(E.a, WGS84_A) and isclose(E.f, WGS84_F):
+        elif E.a == WGS84_A and E.b == WGS84_B:
             ellipsoid = "+ellps=WGS84"
             ellipsoid_name = "the WGS84 ellipsoid"
         else:
@@ -757,7 +758,8 @@ class RHEALPixDGGS:
         ``to_dggrs_definition``. The refinement ratio gives ``N_side`` and
         the PROJ string gives the ellipsoid, meridian and polar squares.
         As with ``from_uri``, the angular unit and area limit are local
-        choices, not part of the definition. No URI is fetched.
+        choices, not part of the definition. Raise ValueError if the
+        declared sub-zone order disagrees with the grid. No URI is fetched.
 
         EXAMPLES::
 
@@ -813,7 +815,7 @@ class RHEALPixDGGS:
         uri = data.get("uri")
         if uri is not None and not isinstance(uri, str):
             raise ValueError("Expected a DGGRS URI string")
-        return cls(
+        grid = cls(
             ellipsoid,
             N_side=isqrt(ratio),
             north_square=north,
@@ -821,6 +823,11 @@ class RHEALPixDGGS:
             max_areal_resolution=max_areal_resolution,
             uri=uri,
         )
+        if "subZoneOrder" in data:
+            order = data["subZoneOrder"]
+            if not isinstance(order, dict) or order.get("type") != grid.sub_zone_order:
+                raise ValueError("subZoneOrder does not match the grid")
+        return grid
 
     @classmethod
     def from_uri(

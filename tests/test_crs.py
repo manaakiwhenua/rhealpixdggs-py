@@ -20,7 +20,7 @@ from rhealpixdggs.dggs import (
     WGS84_003_RADIANS,
     RHEALPixDGGS,
 )
-from rhealpixdggs.ellipsoids import Ellipsoid
+from rhealpixdggs.ellipsoids import WGS84_F, Ellipsoid
 
 GRIDS = {
     "ogc": WGS84_003_OGC,
@@ -55,6 +55,25 @@ class CRSTestCase(unittest.TestCase):
                     self.assertEqual(restored, grid)
                     self.assertEqual(restored.uri, grid.uri)
                     self.assertEqual(restored.sub_zone_order, grid.sub_zone_order)
+
+    def test_near_wgs84_definition_preserves_sub_zone_order(self):
+        for ellipsoid in (
+            Ellipsoid(f=WGS84_F * (1 + 1e-10), lon_0=50),
+            Ellipsoid(a=6378137.001, lon_0=50),
+        ):
+            with self.subTest(ellipsoid=ellipsoid):
+                grid = RHEALPixDGGS(ellipsoid=ellipsoid)
+                doc = grid.to_dggrs_definition()
+                restored = RHEALPixDGGS.from_dggrs_definition(doc)
+                self.assertEqual(restored.sub_zone_order, grid.sub_zone_order)
+                self.assertEqual(restored.uri, grid.uri)
+                self.assertEqual(restored, grid)
+
+    def test_conflicting_sub_zone_order(self):
+        doc = WGS84_003_OGC.to_dggrs_definition()
+        doc["subZoneOrder"]["type"] = "mortonCurve"
+        with self.assertRaisesRegex(ValueError, "subZoneOrder"):
+            RHEALPixDGGS.from_dggrs_definition(doc)
 
     def test_invalid_grid_definition(self):
         for key, value in [
